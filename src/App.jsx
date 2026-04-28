@@ -2,90 +2,170 @@ import { useEffect, useRef, useState } from "react";
 import PokemonCard from "./components/PokemonCard";
 import SearchComponent from "./components/SearchComponent";
 import Pagination from "./components/Pagination";
-
+import PokemonModal from "./components/PokemonModal";
+import useDebounce from "./hooks/useDebounce";
 
 function App() {
- 
-  const api = `https://pokeapi.co/api/v2/pokemon`;
-  const [loading,setLoading] = useState(false);
-  const [data,setData] = useState([])
-  const [error,setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [pokemons, setPokemons] = useState([]);
+  const [error, setError] = useState('');
+  
+  // Search & Filter State
+  const [query, setQuery] = useState('');
+  const debouncedQuery = useDebounce(query, 500); // 500ms debounce
+  const [selectedType, setSelectedType] = useState('');
+  const [typesList, setTypesList] = useState([]);
 
-  const [query,setQuery] = useState('')
+  // Pagination State
+  const [currPage, setCurrPage] = useState(1);
+  const totalPages = useRef(1);
+  const limit = 12;
 
-  const totalPages= useRef(1);
+  // Favorites & Modal State
+  const [favorites, setFavorites] = useState(() => {
+    const saved = localStorage.getItem('poke-favorites');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [selectedPokemon, setSelectedPokemon] = useState(null);
 
-  const [currPage,setCurrPage] = useState()
+  // Fetch Types for the Filter Dropdown
+  useEffect(() => {
+    fetch('https://pokeapi.co/api/v2/type')
+      .then(res => res.json())
+      .then(data => setTypesList(data.results))
+      .catch(console.error);
+  }, []);
 
-  const fetchData = async ()=>{
-     try {
-      
-      const resposne = await fetch(api);
+  // Main Data Fetching Logic (Server-side Pagination, Search, and Filtering)
+  useEffect(() => {
+    let isMounted = true;
+    const fetchData = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        let urlsToFetch = [];
 
-      if(!resposne.ok){
-        throw new Error(`Something went wrong. Status code: ${resposne.status}`);
+        // 1. Server-Side Search (PokeAPI only supports exact match by name/id)
+        if (debouncedQuery) {
+          const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${debouncedQuery.toLowerCase()}`);
+          if (!res.ok) throw new Error('No Pokémon found with that name');
+          const data = await res.json();
+          if (isMounted) {
+            setPokemons([data]);
+            totalPages.current = 1;
+            setLoading(false);
+          }
+          return;
+        } 
+        
+        // 2. Filter by Type
+        else if (selectedType) {
+          const res = await fetch(`https://pokeapi.co/api/v2/type/${selectedType}`);
+          const data = await res.json();
+          const allOfType = data.pokemon.map(p => p.pokemon);
+          totalPages.current = Math.ceil(allOfType.length / limit);
+          
+          // Apply local pagination since the type endpoint returns everything
+          urlsToFetch = allOfType.slice((currPage - 1) * limit, currPage * limit).map(p => p.url);
+        } 
+        
+        // 3. Standard Pagination
+        else {
+          const res = await fetch(`https://pokeapi.co/api/v2/pokemon?offset=${(currPage - 1) * limit}&limit=${limit}`);
+          const data = await res.json();
+          totalPages.current = Math.ceil(data.count / limit);
+          urlsToFetch = data.results.map(r => r.url);
+        }
+
+        // Fetch detailed data for each Pokemon in the current paginated view
+        const detailsPromises = urlsToFetch.map(url => fetch(url).then(res => res.json()));
+        const detailsData = await Promise.all(detailsPromises);
+        
+        if (isMounted) setPokemons(detailsData);
+      } catch (err) {
+        if (isMounted) {
+          setPokemons([]);
+          setError(err.message || 'Something went wrong');
+        }
+      } finally {
+        if (isMounted) setLoading(false);
       }
+    };
 
-      const apiData = await resposne.json();
-        totalPages.current = apiData.count;
-        setData(apiData.results);
-     } catch (error) {
-          setError(error?.message || 'Something went wrong');
-     }finally{
-      setLoading(false);
-     }
-  }
+    fetchData();
+    return () => { isMounted = false; };
+  }, [currPage, debouncedQuery, selectedType]);
 
-  const color1={
-    bg:'#FFFAEB',
-    badge:'#F0E7FD',
-    circle:'#D9D9D9',
-    text:'black'
-  }
-  const color2={
-    bg:'#E1DFFF',
-    badge:'#F0E7FD',
-    circle:'#C0BBFF',
-    text:'#2A085E'
-  }
+  // Reset to page 1 when search or filter changes
+  useEffect(() => {
+    setCurrPage(1);
+  }, [debouncedQuery, selectedType]);
 
-  let filteredData= data.filter((item)=>{
-    return item.name.toLowerCase().includes(query.toLowerCase());
-  })
+  const toggleFavorite = (id) => {
+    let updatedFavorites;
+    if (favorites.includes(id)) {
+      updatedFavorites = favorites.filter(favId => favId !== id);
+    } else {
+      updatedFavorites = [...favorites, id];
+    }
+    setFavorites(updatedFavorites);
+    localStorage.setItem('poke-favorites', JSON.stringify(updatedFavorites));
+  };
 
-  // console.log('fil',filteredData)
-  // console.log('query',query)
-  useEffect(()=>{
-   fetchData();
-  },[])
   return (
-    <>
-     <div className="container">
-      <header className="header">Pokemon Listing</header>
+    <div className="min-h-screen pb-10">
+      <header className="bg-purple-900 text-white font-bold text-3xl py-6 text-center shadow-md fixed top-0 w-full z-10">
+        Pokédex Lite
+      </header>
      
-       <div className="cardsContainer">
-
-        <SearchComponent value={query} setValue={setQuery}/>
+      <div className="pt-32 px-6 md:px-12 max-w-7xl mx-auto">
+        
+        {/* Controls Section */}
+        <div className="flex flex-col md:flex-row gap-4 mb-8">
+          <div className="flex-1">
+            <SearchComponent value={query} setValue={setQuery} />
+          </div>
+          <select 
+            className="p-4 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-purple-600 bg-white"
+            value={selectedType}
+            onChange={(e) => setSelectedType(e.target.value)}
+          >
+            <option value="">All Types</option>
+            {typesList.map(type => (
+              <option key={type.name} value={type.name}>{type.name}</option>
+            ))}
+          </select>
+        </div>
             
-          {loading && <h2>Loading....</h2>}
-           {
-            !loading &&  <div className="cardsList">
-                {
-                
-                  filteredData.length ? filteredData?.map((item,ind)=>{
-                    const evenRow = Math.floor((ind /6))%2===0;
-                    return <PokemonCard key={ind} item={item} colors={!evenRow ? color2 : color1}  />
-                  }) : <div className="notFound">
-                    <h2>No Such pokemon found</h2>
-                  </div>
-                }
-            </div>
-           }
-           <Pagination totalPages={totalPages} windowSize={6} currPage={currPage} setCurrPage={setCurrPage}/>
-       </div>
-     </div>
-    </>
+        {/* Grid Section */}
+        {loading && <h2 className="text-2xl font-semibold text-center mt-10">Catching 'em all...</h2>}
+        {error && <h2 className="text-2xl font-semibold text-center text-red-600 mt-10">{error}</h2>}
+        
+        {!loading && !error && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+            {pokemons.length ? pokemons.map((item) => (
+              <PokemonCard 
+                key={item.id} 
+                item={item} 
+                isFavorite={favorites.includes(item.id)}
+                onToggleFavorite={() => toggleFavorite(item.id)}
+                onClick={() => setSelectedPokemon(item)}
+              />
+            )) : (
+              <div className="col-span-full text-center text-xl mt-10">No Pokémon found.</div>
+            )}
+          </div>
+        )}
+
+        <Pagination totalPages={totalPages.current} currPage={currPage} setCurrPage={setCurrPage} />
+      </div>
+
+      {/* Detail Modal */}
+      {selectedPokemon && (
+        <PokemonModal pokemon={selectedPokemon} onClose={() => setSelectedPokemon(null)} />
+      )}
+    </div>
   )
 }
 
-export default App
+export default App;
