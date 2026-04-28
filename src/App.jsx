@@ -4,6 +4,7 @@ import SearchComponent from "./components/SearchComponent";
 import Pagination from "./components/Pagination";
 import PokemonModal from "./components/PokemonModal";
 import useDebounce from "./hooks/useDebounce";
+import Loader from "./components/Loader";
 
 function App() {
   const [loading, setLoading] = useState(false);
@@ -12,7 +13,7 @@ function App() {
   
   // Search & Filter State
   const [query, setQuery] = useState('');
-  const debouncedQuery = useDebounce(query, 500); // 500ms debounce
+  const debouncedQuery = useDebounce(query, 500);
   const [selectedType, setSelectedType] = useState('');
   const [typesList, setTypesList] = useState([]);
 
@@ -36,7 +37,7 @@ function App() {
       .catch(console.error);
   }, []);
 
-  // Main Data Fetching Logic (Server-side Pagination, Search, and Filtering)
+  // Main Data Fetching Logic
   useEffect(() => {
     let isMounted = true;
     const fetchData = async () => {
@@ -45,7 +46,6 @@ function App() {
       try {
         let urlsToFetch = [];
 
-        // 1. Server-Side Search (PokeAPI only supports exact match by name/id)
         if (debouncedQuery) {
           const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${debouncedQuery.toLowerCase()}`);
           if (!res.ok) throw new Error('No Pokémon found with that name');
@@ -57,19 +57,14 @@ function App() {
           }
           return;
         } 
-        
-        // 2. Filter by Type
         else if (selectedType) {
           const res = await fetch(`https://pokeapi.co/api/v2/type/${selectedType}`);
           const data = await res.json();
           const allOfType = data.pokemon.map(p => p.pokemon);
           totalPages.current = Math.ceil(allOfType.length / limit);
           
-          // Apply local pagination since the type endpoint returns everything
           urlsToFetch = allOfType.slice((currPage - 1) * limit, currPage * limit).map(p => p.url);
         } 
-        
-        // 3. Standard Pagination
         else {
           const res = await fetch(`https://pokeapi.co/api/v2/pokemon?offset=${(currPage - 1) * limit}&limit=${limit}`);
           const data = await res.json();
@@ -77,7 +72,6 @@ function App() {
           urlsToFetch = data.results.map(r => r.url);
         }
 
-        // Fetch detailed data for each Pokemon in the current paginated view
         const detailsPromises = urlsToFetch.map(url => fetch(url).then(res => res.json()));
         const detailsData = await Promise.all(detailsPromises);
         
@@ -96,7 +90,6 @@ function App() {
     return () => { isMounted = false; };
   }, [currPage, debouncedQuery, selectedType]);
 
-  // Reset to page 1 when search or filter changes
   useEffect(() => {
     setCurrPage(1);
   }, [debouncedQuery, selectedType]);
@@ -113,51 +106,81 @@ function App() {
   };
 
   return (
-    <div className="min-h-screen pb-10">
-      <header className="bg-purple-900 text-white font-bold text-3xl py-6 text-center shadow-md fixed top-0 w-full z-10">
+    <div className="min-h-screen pb-10 flex flex-col">
+      <header className="bg-purple-900 text-white font-bold text-3xl py-6 text-center shadow-md fixed top-0 w-full z-40">
         Pokédex Lite
       </header>
      
-      <div className="pt-32 px-6 md:px-12 max-w-7xl mx-auto">
+      <div className="pt-32 px-6 md:px-12 max-w-7xl mx-auto w-full flex-grow flex flex-col">
         
         {/* Controls Section */}
         <div className="flex flex-col md:flex-row gap-4 mb-8">
           <div className="flex-1">
             <SearchComponent value={query} setValue={setQuery} />
           </div>
-          <select 
-            className="p-4 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-purple-600 bg-white"
-            value={selectedType}
-            onChange={(e) => setSelectedType(e.target.value)}
-          >
-            <option value="">All Types</option>
-            {typesList.map(type => (
-              <option key={type.name} value={type.name}>{type.name}</option>
-            ))}
-          </select>
+          
+          {/* Improved Filter Dropdown UI */}
+          <div className="relative w-full md:w-64">
+            {/* Filter Icon (Left) */}
+            <div className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
+              <svg className="w-5 h-5 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+              </svg>
+            </div>
+            
+            <select 
+              className="w-full appearance-none bg-white border border-gray-300 text-gray-700 py-4 pl-12 pr-10 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-purple-600 focus:border-transparent font-medium cursor-pointer hover:border-purple-400 transition-colors capitalize"
+              value={selectedType}
+              onChange={(e) => setSelectedType(e.target.value)}
+            >
+              <option value="">All Types</option>
+              {typesList.map(type => (
+                <option key={type.name} value={type.name} className="capitalize">{type.name}</option>
+              ))}
+            </select>
+            
+            {/* Chevron Down Icon (Right) */}
+            <div className="absolute inset-y-0 right-0 flex items-center pr-4 pointer-events-none">
+               <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+               </svg>
+            </div>
+          </div>
         </div>
             
-        {/* Grid Section */}
-        {loading && <h2 className="text-2xl font-semibold text-center mt-10">Catching 'em all...</h2>}
-        {error && <h2 className="text-2xl font-semibold text-center text-red-600 mt-10">{error}</h2>}
-        
-        {!loading && !error && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-            {pokemons.length ? pokemons.map((item) => (
-              <PokemonCard 
-                key={item.id} 
-                item={item} 
-                isFavorite={favorites.includes(item.id)}
-                onToggleFavorite={() => toggleFavorite(item.id)}
-                onClick={() => setSelectedPokemon(item)}
-              />
-            )) : (
-              <div className="col-span-full text-center text-xl mt-10">No Pokémon found.</div>
-            )}
-          </div>
-        )}
+        {/* Content Area (Minimum height prevents pagination from jumping) */}
+        <div className="flex-grow min-h-[50vh]">
+          {loading && (
+           <Loader/>
+          )}
 
-        <Pagination totalPages={totalPages.current} currPage={currPage} setCurrPage={setCurrPage} />
+          {error && (
+            <div className="flex items-center justify-center h-full pt-10">
+              <h2 className="text-2xl font-semibold text-red-600 bg-red-50 py-4 px-8 rounded-xl">{error}</h2>
+            </div>
+          )}
+          
+          {!loading && !error && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+              {pokemons.length ? pokemons.map((item) => (
+                <PokemonCard 
+                  key={item.id} 
+                  item={item} 
+                  isFavorite={favorites.includes(item.id)}
+                  onToggleFavorite={() => toggleFavorite(item.id)}
+                  onClick={() => setSelectedPokemon(item)}
+                />
+              )) : (
+                <div className="col-span-full text-center text-xl mt-10">No Pokémon found.</div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Pagination sticks to the bottom of the flex layout if content is short */}
+        <div className="mt-8">
+          <Pagination totalPages={totalPages.current} currPage={currPage} setCurrPage={setCurrPage} />
+        </div>
       </div>
 
       {/* Detail Modal */}
